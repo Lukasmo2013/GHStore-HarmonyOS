@@ -12,6 +12,13 @@
 
 ---
 
+## 下载
+
+> **未签名安装包**：[GHStore-2.2.0-unsigned.hap](https://github.com/Lukasmo2013/GHStore-HarmonyOS/releases/download/v2.2.0/GHStore-2.2.0-unsigned.hap) （1.7 MB，versionCode 2020001）
+> HarmonyOS 要求签名后才能安装，本仓库不提供任何签名文件，请按「安装说明」自行签名。
+
+---
+
 ## 截图
 
 | 鸿蒙生态发现 | 仓库详情 |
