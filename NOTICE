@@ -1,0 +1,14 @@
+GHStore · HarmonyOS
+Copyright © 2026 莫洁安. All rights reserved.
+
+This product is a derivative work based on Komi Store
+(https://github.com/komi-store/komi-store), which is licensed under the
+Apache License, Version 2.0. Copyright of the original project belongs to
+the Komi Store contributors.
+
+Third-party components and referenced open-source projects remain the
+property of their respective authors and are used in compliance with
+their licenses.
+
+This repository intentionally contains no signing material of any kind.
+No certificates, profiles, keystores or signed packages are distributed.

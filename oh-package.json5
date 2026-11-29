@@ -1,0 +1,13 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "ghstore-harmony",
+  "version": "2.2.0",
+  "description": "GHStore · GitHub/Forgejo/HarmonyOS 开源应用商店鸿蒙原生版",
+  "main": "",
+  "author": "",
+  "license": "Apache-2.0",
+  "dependencies": {},
+  "devDependencies": {
+    "@ohos/hypium": "1.0.19"
+  }
+}

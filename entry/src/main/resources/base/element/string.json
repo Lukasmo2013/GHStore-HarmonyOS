@@ -1,0 +1,11 @@
+{
+  "string": [
+    { "name": "app_name", "value": "GHStore" },
+    { "name": "module_desc", "value": "GHStore 开源应用商店主模块" },
+    { "name": "EntryAbility_desc", "value": "GHStore 开源应用发现与下载入口" },
+    { "name": "EntryAbility_label", "value": "GHStore" },
+    { "name": "perm_internet_reason", "value": "用于访问 GitHub、Codeberg 等代码托管平台的应用发布信息" },
+    { "name": "perm_network_reason", "value": "用于判断网络状态，选择下载镜像" },
+    { "name": "perm_wifi_reason", "value": "用于检测局域网连接状态" }
+  ]
+}

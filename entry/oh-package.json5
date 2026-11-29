@@ -1,0 +1,9 @@
+{
+  "name": "entry",
+  "version": "2.2.0",
+  "description": "GHStore 鸿蒙版 · 主模块",
+  "main": "",
+  "author": "",
+  "license": "Apache-2.0",
+  "dependencies": {}
+}
