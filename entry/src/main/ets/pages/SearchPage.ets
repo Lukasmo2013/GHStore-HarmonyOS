@@ -21,6 +21,8 @@ export struct SearchPage {
   @State searched: boolean = false;
   @StorageProp('safe_top_vp') safeTop: number = 38;
   @StorageLink('nav_route') route: Route = new Route('tabs');
+  /** 输入防抖：连续输入时只搜索最后一次，避免逐级触发多次请求 */
+  private searchTimer: number = 0;
 
   /** 从“发现”的搜索入口进来是二级页，需要全局返回键；作为底栏 Tab 时不需要 */
   isSubPage(): boolean {
@@ -35,10 +37,17 @@ export struct SearchPage {
     }
   }
 
-  async doSearch(): Promise<void> {
+  async doSearch(force: boolean = false): Promise<void> {
     const trimmed = this.query.trim();
     if (trimmed.length === 0) {
+      this.results = [];
+      this.searched = false;
+      this.loading = false;
       return;
+    }
+    if (this.searchTimer !== 0) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = 0;
     }
     // GitHub 链接解析：直接跳转仓库详情
     const match = trimmed.match(/github\.com\/([^/]+)\/([^/#?]+)/);
@@ -50,7 +59,7 @@ export struct SearchPage {
     this.history = Store.getList(Keys.HISTORY);
     this.loading = true;
     this.searched = true;
-    const data = await Api.search(trimmed, this.source, this.language, this.sort, 0);
+    const data = await Api.search(trimmed, this.source, this.language, this.sort, 0, force);
     const hidden = Store.getList(Keys.HIDDEN);
     this.results = data.filter((r: Repo): boolean => hidden.indexOf(r.name ?? '') < 0);
     this.loading = false;
@@ -62,7 +71,32 @@ export struct SearchPage {
     if (this.query.trim().length === 0) {
       return;
     }
-    await this.doSearch();
+    await this.doSearch(true);
+  }
+
+  /** 输入即搜：400ms 防抖，仅对最后一次输入发起请求 */
+  scheduleSearch(value: string): void {
+    this.query = value;
+    if (this.searchTimer !== 0) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = 0;
+    }
+    const trimmed: string = value.trim();
+    if (trimmed.length === 0) {
+      this.results = [];
+      this.searched = false;
+      this.loading = false;
+      return;
+    }
+    if (trimmed.length < 2) {
+      return;
+    }
+    this.searchTimer = setTimeout((): void => {
+      this.searchTimer = 0;
+      if (this.query.trim() === trimmed) {
+        this.doSearch();
+      }
+    }, 400);
   }
 
   @Builder
@@ -134,7 +168,7 @@ export struct SearchPage {
             .height(42).layoutWeight(1).fontSize(13)
             .backgroundColor(Glass.SURFACE_STRONG).backgroundBlurStyle(BlurStyle.Thin)
             .border({ width: 1, color: Glass.STROKE }).borderRadius(21)
-            .onChange((v: string) => { this.query = v; })
+            .onChange((v: string) => { this.scheduleSearch(v); })
             .onSubmit(() => { this.doSearch(); })
           Text('⚙').fontSize(20).fontColor(Palette.PRIMARY).padding(6)
             .onClick(() => { this.showFilters = true; })
@@ -186,7 +220,9 @@ export struct SearchPage {
               if (this.results.length > 0) {
                 GlassButton({ label: '加载更多', onTap: async () => {
                   const more = await Api.search(this.query, this.source, this.language, this.sort, this.results.length);
-                  this.results = this.results.concat(more);
+                  const known: string[] = this.results.map((r: Repo): string => r.name ?? '');
+                  const added: Repo[] = more.filter((r: Repo): boolean => known.indexOf(r.name ?? '') < 0);
+                  this.results = this.results.concat(added);
                 } })
               }
               Blank().height(20)

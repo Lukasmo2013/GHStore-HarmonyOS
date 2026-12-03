@@ -10,6 +10,7 @@ import { SearchPage } from './SearchPage';
 import { DetailsPage } from './DetailsPage';
 import { AppsPage } from './AppsPage';
 import { ProfilePage } from './ProfilePage';
+import { MyReposPage } from './MyReposPage';
 import { SettingsPage } from './SettingsPage';
 import { CollectionPage } from './CollectionPage';
 import { RepoPagesPage } from './RepoPagesPage';
@@ -93,6 +94,8 @@ struct Index {
         SearchPage()
       } else if (this.route.name === 'profile') {
         ProfilePage()
+      } else if (this.route.name === 'my_repos') {
+        MyReposPage()
       } else if (this.route.name === 'details') {
         DetailsPage()
       } else if (this.route.name === 'settings') {

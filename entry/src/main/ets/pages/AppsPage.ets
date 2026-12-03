@@ -1,5 +1,5 @@
 import { promptAction } from '@kit.ArkUI';
-import { LibraryApp, DownloadTask } from '../model/Models';
+import { LibraryApp, DownloadTask, Asset } from '../model/Models';
 import { Glass, Palette, Space } from '../common/Theme';
 import { Nav } from '../common/Router';
 import * as Api from '../service/Api';
@@ -40,7 +40,60 @@ export struct AppsPage {
     }
   }
 
-  addApp(): void {    const raw = this.addUrl.trim();
+  /** 从本地库条目解析 owner / repo，兼容只有 repoName 的历史数据 */
+  repoParts(app: LibraryApp): string[] {
+    const full: string = app.repoName ?? app.packageName ?? '';
+    const parts: string[] = full.split('/');
+    const owner: string = app.owner ?? (parts.length > 0 ? parts[0] : '');
+    const repo: string = app.name ?? (parts.length > 1 ? parts[1] : '');
+    return [owner, repo];
+  }
+
+  /** 应用库一键下载：优先 HAP，其次 APK，最后取第一个可用资源 */
+  async downloadApp(app: LibraryApp): Promise<void> {
+    const parts: string[] = this.repoParts(app);
+    const owner: string = parts[0];
+    const repo: string = parts[1];
+    if (owner.length === 0 || repo.length === 0) {
+      promptAction.showToast({ message: '仓库信息不完整，请重新关联', duration: 1800 });
+      return;
+    }
+    this.tab = 1;
+    this.refresh();
+    promptAction.showToast({ message: '正在查找可下载资源…', duration: 1200 });
+    let list = await Api.releases(owner, repo);
+    if (list.length === 0) {
+      list = Api.fallbackReleases(owner, repo);
+    }
+    const assets: Asset[] = list.length > 0 ? (list[0].assets ?? []) : [];
+    let asset: Asset | undefined = assets.find((a: Asset): boolean =>
+      (a.name ?? '').toLowerCase().endsWith('.hap'));
+    if (asset === undefined) {
+      asset = assets.find((a: Asset): boolean => (a.name ?? '').toLowerCase().endsWith('.apk'));
+    }
+    if (asset === undefined && assets.length > 0) {
+      asset = assets[0];
+    }
+    if (asset === undefined || (asset.browser_download_url ?? '').length === 0) {
+      promptAction.showToast({ message: '该版本暂无可下载资源', duration: 1800 });
+      return;
+    }
+    try {
+      await Downloader.download(asset.browser_download_url ?? '', asset.name ?? `${repo}.bin`,
+        `${owner}/${repo}`, list[0].tag_name ?? '', (progress: number, status: string): void => {
+          if (status === 'done' || status === 'failed') {
+            this.tasks = Downloader.tasks();
+          }
+        });
+      promptAction.showToast({ message: '下载完成，已保存到应用缓存', duration: 2000 });
+    } catch (err) {
+      promptAction.showToast({ message: `下载失败：${Downloader.errorText(err as Object)}`, duration: 2500 });
+    }
+    this.refresh();
+  }
+
+  addApp(): void {
+    const raw = this.addUrl.trim();
     if (raw.length === 0) {
       return;
     }
@@ -68,7 +121,8 @@ export struct AppsPage {
     promptAction.showToast({ message: '正在检查更新…', duration: 1200 });
     for (let i = 0; i < this.apps.length; i++) {
       const app = this.apps[i];
-      const list = await Api.releases(app.owner ?? '', app.name ?? '');
+      const parts: string[] = this.repoParts(app);
+      const list = await Api.releases(parts[0], parts[1]);
       const latest = list.length > 0 ? list[0].tag_name ?? '—' : '—';
       app.latestVersion = latest;
       app.updateAvailable = latest !== app.version && latest !== '—';
@@ -143,6 +197,8 @@ export struct AppsPage {
                     Row({ space: 8 }) {
                       Text(`已安装 ${app.version ?? '—'}  /  最新 ${app.latestVersion ?? '—'}`)
                         .fontSize(11).fontColor(Palette.TEXT_SUB).layoutWeight(1)
+                      Text('下载').fontSize(12).fontColor(Palette.TEAL)
+                        .onClick(() => this.downloadApp(app))
                       Text('详情 ›').fontSize(12).fontColor(Palette.PRIMARY)
                         .onClick(() => Nav.push('details', app.repoName ?? ''))
                       Text('移除').fontSize(12).fontColor(Palette.ROSE)

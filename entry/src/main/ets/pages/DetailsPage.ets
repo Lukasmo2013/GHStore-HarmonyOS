@@ -85,7 +85,7 @@ export struct DetailsPage {
         });
       promptAction.showToast({ message: '下载完成，已保存到应用缓存', duration: 2500 });
     } catch (err) {
-      promptAction.showToast({ message: '下载失败：' + JSON.stringify(err), duration: 2500 });
+      promptAction.showToast({ message: '下载失败：' + Downloader.errorText(err as Object), duration: 2500 });
     }
   }
 

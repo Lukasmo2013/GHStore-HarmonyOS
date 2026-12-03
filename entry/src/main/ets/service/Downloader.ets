@@ -28,13 +28,32 @@ export class Mirrors {
     return found ?? Mirrors.ALL[0];
   }
 
+  /** 解析 GitHub Release 资源链接，供 jsDelivr 等按路径拼接的镜像使用 */
   static build(original: string, mirrorId: string): string {
-    const mirror = Mirrors.find(mirrorId);
-    const template = mirror.template;
+    const template: string = Mirrors.find(mirrorId).template;
     if (template === '{url}') {
       return original;
     }
-    return template.replace('{url}', original);
+    let result: string = template;
+    if (result.indexOf('{url}') >= 0) {
+      result = result.replace('{url}', original);
+    }
+    if (result.indexOf('{owner}') >= 0 || result.indexOf('{path}') >= 0) {
+      const matched: RegExpExecArray | null =
+        /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/(.+)$/.exec(original);
+      if (matched === null) {
+        return original;
+      }
+      result = result.replace('{owner}', matched[1])
+        .replace('{repo}', matched[2])
+        .replace('{tag}', matched[3])
+        .replace('{path}', matched[4]);
+    }
+    // 占位符未全部替换时绝不发出非法 URL，直接回退直连
+    if (/\{(url|owner|repo|tag|path)\}/.test(result)) {
+      return original;
+    }
+    return result;
   }
 
   static probeUrl(): string {
@@ -42,7 +61,7 @@ export class Mirrors {
   }
 }
 
-/** 多镜像下载：优先用户选择，失败自动回退直连与其他镜像 */
+/** 流式多镜像下载：避免大文件一次性进内存，失败自动切换下一个镜像 */
 export class Downloader {
   private static requests: Map<string, http.HttpRequest> = new Map<string, http.HttpRequest>();
   private static context: common.UIAbilityContext | undefined = undefined;
@@ -81,79 +100,183 @@ export class Downloader {
     Downloader.saveTasks(tasks);
   }
 
+  static errorText(err: Object): string {
+    if (err instanceof Error) {
+      return err.message.length > 0 ? err.message : String(err);
+    }
+    try {
+      return JSON.stringify(err);
+    } catch (e) {
+      return String(err);
+    }
+  }
+
   static async download(url: string, name: string, repoName: string, tag: string,
     onProgress: (progress: number, status: string) => void): Promise<string> {
-    const id = `${Date.now()}`;
-    const task: DownloadTask = { id: id, name: name, url: url, repoName: repoName, tag: tag,
-      progress: 0, status: 'downloading' };
+    const id: string = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const task: DownloadTask = {
+      id: id, name: name, url: url, repoName: repoName, tag: tag,
+      progress: 0, status: 'downloading'
+    };
     const tasks = Downloader.tasks();
     tasks.unshift(task);
     Downloader.saveTasks(tasks);
 
-    const preferred = Store.get(Keys.MIRROR, 'direct');
-    const candidates: string[] = [Mirrors.build(url, preferred)];
+    // 用户选择的镜像优先，随后直连，再依次尝试常用加速镜像
+    const preferred: string = Store.get(Keys.MIRROR, 'direct');
+    const candidates: string[] = [];
+    const add = (value: string): void => {
+      if (value.length > 0 && candidates.indexOf(value) < 0) {
+        candidates.push(value);
+      }
+    };
     if (preferred !== 'direct') {
-      candidates.push(url);
-      candidates.push(Mirrors.build(url, 'ghproxy'));
+      add(Mirrors.build(url, preferred));
     }
+    add(url);
+    const fallbacks: string[] = ['ghproxy', 'ghfast', 'moeyy', 'ghps', '99988866'];
+    for (let i = 0; i < fallbacks.length; i++) {
+      add(Mirrors.build(url, fallbacks[i]));
+    }
+
     let lastError: string = '';
     for (let i = 0; i < candidates.length; i++) {
       try {
-        const path = await Downloader.fetchToFile(candidates[i], name, id, onProgress);
+        const path: string = await Downloader.fetchToFile(candidates[i], name, id, onProgress);
         Downloader.update(id, { progress: 100, status: 'done', path: path });
         onProgress(100, 'done');
         return path;
       } catch (err) {
-        lastError = JSON.stringify(err);
+        lastError = Downloader.errorText(err as Object);
         console.warn(`download attempt ${i} failed: ${lastError}`);
+        onProgress(0, 'downloading');
       }
     }
-    Downloader.update(id, { status: 'failed' });
+    Downloader.update(id, { progress: 0, status: 'failed' });
     onProgress(0, 'failed');
-    throw new Error(lastError.length > 0 ? lastError : '下载失败');
+    throw new Error(lastError.length > 0 ? lastError : '下载失败，请检查网络或切换镜像');
   }
 
   private static async fetchToFile(url: string, name: string, id: string,
     onProgress: (progress: number, status: string) => void): Promise<string> {
-    const request = http.createHttp();
-    Downloader.requests.set(id, request);
+    const ctx: common.UIAbilityContext | undefined = AppContext.get() ?? Downloader.context;
+    if (ctx === undefined) {
+      throw new Error('应用上下文未初始化，请重新打开应用');
+    }
+    const dir: string = `${ctx.cacheDir}/downloads`;
     try {
-      const response = await request.request(url, {
-        method: http.RequestMethod.GET,
-        expectDataType: http.HttpDataType.ARRAY_BUFFER,
-        connectTimeout: 15000,
-        readTimeout: 60000,
-        header: { 'User-Agent': 'KomiStore-Harmony/1.0' }
-      });
-      if (response.responseCode !== 200) {
-        throw new Error(`HTTP ${response.responseCode}`);
+      fileIo.mkdirSync(dir, true);
+    } catch (e) {
+      // 目录已存在
+    }
+    const safeName: string = name.replace(/[^\w.\-]/g, '_').slice(0, 100);
+    const path: string = `${dir}/${id}_${safeName}`;
+
+    const request: http.HttpRequest = http.createHttp();
+    Downloader.requests.set(id, request);
+    let fd: number = -1;
+    let received: number = 0;
+    let total: number = 0;
+    let lastPercent: number = 0;
+    let streamError: string = '';
+
+    const report = (percent: number): void => {
+      if (percent <= lastPercent) {
+        return;
       }
-      onProgress(50, 'downloading');
-      const ctx = Downloader.context;
-      if (ctx === undefined) {
-        throw new Error('no context');
-      }
-      const dir = `${ctx.cacheDir}/downloads`;
-      try {
-        fileIo.mkdirSync(dir, true);
-      } catch (e) {
-        // 目录已存在
-      }
-      const safeName = name.replace(/[^\w.\-]/g, '_');
-      const path = `${dir}/${id}_${safeName}`;
-      const file = fileIo.openSync(path,
-        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
-      try {
-        if (response.result instanceof ArrayBuffer) {
-          fileIo.writeSync(file.fd, response.result);
-        } else {
-          throw new Error('unexpected response');
+      lastPercent = percent;
+      onProgress(percent, 'downloading');
+      Downloader.update(id, { progress: percent, status: 'downloading' });
+    };
+
+    let resolveEnd: () => void = () => {};
+    const ended: Promise<void> = new Promise<void>((resolve: () => void): void => {
+      resolveEnd = resolve;
+    });
+
+    try {
+      fd = fileIo.openSync(path,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC).fd;
+
+      request.on('headersReceive', (header: Object): void => {
+        const map = header as Record<string, Object>;
+        const value: Object | undefined = map['content-length'] ?? map['Content-Length'];
+        if (typeof value === 'string' || typeof value === 'number') {
+          const parsed: number = Number(value);
+          if (Number.isFinite(parsed) && parsed > 0) {
+            total = parsed;
+          }
         }
-      } finally {
-        fileIo.closeSync(file);
+      });
+
+      request.on('dataReceive', (chunk: ArrayBuffer): void => {
+        if (chunk.byteLength === 0) {
+          return;
+        }
+        try {
+          fileIo.writeSync(fd, chunk);
+          received += chunk.byteLength;
+        } catch (e) {
+          streamError = Downloader.errorText(e as Object);
+        }
+        const percent: number = total > 0
+          ? Math.min(99, Math.floor(received * 100 / total))
+          : Math.min(90, Math.floor(received / (1024 * 1024) * 10));
+        report(percent);
+      });
+
+      request.on('dataReceiveProgress', (info: http.DataReceiveProgressInfo): void => {
+        if (info.totalSize > 0) {
+          total = info.totalSize;
+        }
+        const percent: number = info.totalSize > 0
+          ? Math.min(99, Math.floor(info.receiveSize * 100 / info.totalSize))
+          : Math.min(90, Math.floor(info.receiveSize / (1024 * 1024) * 10));
+        report(percent);
+      });
+
+      request.on('dataEnd', (): void => {
+        resolveEnd();
+      });
+
+      const code: number = await request.requestInStream(url, {
+        method: http.RequestMethod.GET,
+        header: {
+          'User-Agent': 'GHStore-Harmony/2.3',
+          'Accept': 'application/octet-stream, */*',
+          'Accept-Encoding': 'identity'
+        },
+        connectTimeout: 20000,
+        readTimeout: 180000,
+        usingCache: false
+      });
+      if (code !== 200 && code !== 206) {
+        throw new Error(`HTTP ${code}`);
       }
-      onProgress(100, 'downloading');
+      await ended;
+      if (streamError.length > 0) {
+        throw new Error(streamError);
+      }
+      if (received === 0) {
+        throw new Error('服务器未返回任何数据');
+      }
+      fileIo.closeSync(fd);
+      fd = -1;
       return path;
+    } catch (err) {
+      if (fd >= 0) {
+        try {
+          fileIo.closeSync(fd);
+        } catch (e) {
+          // 已关闭
+        }
+      }
+      try {
+        fileIo.unlinkSync(path);
+      } catch (e) {
+        // 文件不存在
+      }
+      throw new Error(Downloader.errorText(err as Object));
     } finally {
       Downloader.requests.delete(id);
       request.destroy();
@@ -161,7 +284,7 @@ export class Downloader {
   }
 
   static cancel(id: string): void {
-    const request = Downloader.requests.get(id);
+    const request: http.HttpRequest | undefined = Downloader.requests.get(id);
     if (request !== undefined) {
       request.destroy();
       Downloader.requests.delete(id);

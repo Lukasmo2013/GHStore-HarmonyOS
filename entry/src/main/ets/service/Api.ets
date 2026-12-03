@@ -13,6 +13,16 @@ export class ApiConfig {
 
 type JsonMap = Record<string, Object>;
 
+interface SearchCacheEntry {
+  at: number;
+  items: Repo[];
+}
+
+/** 搜索缓存：同一条件 90 秒内复用结果，相同请求并发时只发一次 */
+const SEARCH_TTL: number = 90 * 1000;
+let searchCache: Map<string, SearchCacheEntry> = new Map<string, SearchCacheEntry>();
+let searchInflight: Map<string, Promise<Repo[]>> = new Map<string, Promise<Repo[]>>();
+
 function str(o: JsonMap, key: string): string {
   const v = o[key];
   return v === undefined || v === null ? '' : String(v);
@@ -116,7 +126,9 @@ export function toRepo(v: Object): Repo {
     license: str(mapOf(o['license'] as Object | undefined), 'spdx_id'),
     topics: listOf(o['topics']).map((t: Object): string => String(t)),
     rank: num(o, 'rank'),
-    downloads: num(o, 'downloads')
+    downloads: num(o, 'downloads'),
+    fork: bool(o, 'fork'),
+    isPrivate: bool(o, 'private')
   };
 }
 
@@ -504,40 +516,130 @@ export async function categories(): Promise<string[]> {
   });
 }
 
-/** 搜索：后端失败时回退 GitHub Search API */
-export async function search(query: string, source: string, language: string, sort: string,
-  offset: number): Promise<Repo[]> {
-  if (source === 'harmony') {
-    const apps = await harmonyApps();
-    return apps.filter((r: Repo): boolean => {
-      const text = `${r.name ?? ''} ${r.description ?? ''}`.toLowerCase();
-      return query.length === 0 || text.includes(query.toLowerCase());
-    }).slice(offset, offset + 20);
+/** 相关性评分：名称精确/前缀命中优先，其次描述、topic、语言，再参考星标与更新时间 */
+function relevanceScore(query: string, r: Repo): number {
+  const q: string = query.trim().toLowerCase();
+  if (q.length === 0) {
+    return 0;
   }
-  const backendUrl = `${BACKEND}search?q=${encodeURIComponent(query)}&platform=${source}` +
-    `&language=${encodeURIComponent(language)}&sort=${sort}&offset=${offset}&limit=20`;
-  let raw = await fetchJson(backendUrl);
-  let repos = repoArray(raw);
-  if (repos.length > 0) {
-    return repos;
+  const fullName: string = (r.name ?? '').toLowerCase();
+  const shortName: string = fullName.indexOf('/') >= 0 ? fullName.split('/')[1] : fullName;
+  const desc: string = (r.description ?? '').toLowerCase();
+  const topics: string = (r.topics ?? []).join(' ').toLowerCase();
+  let score: number = 0;
+  if (shortName === q || fullName === q) {
+    score += 120;
+  } else if (shortName.startsWith(q)) {
+    score += 90;
+  } else if (shortName.includes(q)) {
+    score += 60;
+  } else if (desc.includes(q)) {
+    score += 30;
+  } else if (topics.includes(q)) {
+    score += 20;
   }
-  if (source === 'all' || source === 'github') {
-    const ghSort = sort.includes('stars') ? 'stars' : (sort.includes('forks') ? 'forks' : 'updated');
-    const order = sort.includes('asc') ? 'asc' : 'desc';
-    let url = `${GITHUB}search/repositories?q=${encodeURIComponent(query)}` +
-      `&sort=${ghSort}&order=${order}&per_page=20&page=${Math.floor(offset / 20) + 1}`;
-    if (language.length > 0) {
-      url += `+language:${encodeURIComponent(language)}`;
+  if ((r.language ?? '').toLowerCase().includes(q)) {
+    score += 10;
+  }
+  const tokens: string[] = q.split(/\s+/).filter((t: string): boolean => t.length > 1);
+  if (tokens.length > 0) {
+    let hits: number = 0;
+    for (let i = 0; i < tokens.length; i++) {
+      const t: string = tokens[i];
+      if (shortName.includes(t) || desc.includes(t) || topics.includes(t)) {
+        hits++;
+      }
     }
-    raw = await fetchJson(url);
-    repos = repoArray(raw);
+    score += Math.floor(hits * 20 / tokens.length);
   }
-  if (repos.length > 0) {
+  score += Math.min(30, Math.log10((r.stars ?? 0) + 1) * 6);
+  if ((r.updated_at ?? '').length > 0) {
+    score += 5;
+  }
+  return score;
+}
+
+function rankRepos(query: string, repos: Repo[], sort: string): Repo[] {
+  if (sort !== 'best-match') {
     return repos;
   }
-  return fallbackRepos('search').filter((r: Repo): boolean =>
-    (r.name ?? '').toLowerCase().includes(query.toLowerCase()) ||
-    (r.description ?? '').toLowerCase().includes(query.toLowerCase()));
+  return repos.slice().sort((a: Repo, b: Repo): number =>
+    relevanceScore(query, b) - relevanceScore(query, a));
+}
+
+function searchKey(query: string, source: string, language: string, sort: string, offset: number): string {
+  return `${query.trim().toLowerCase()}|${source}|${language.toLowerCase()}|${sort}|${offset}`;
+}
+
+/**
+ * 搜索：GitHub 优先（更快、更准），后端兜底；90 秒缓存 + 并发去重；
+ * best-match 按名称/描述/topic 相关性重排，避免只按星标显示无关结果。
+ */
+export async function search(query: string, source: string, language: string, sort: string,
+  offset: number, force: boolean = false): Promise<Repo[]> {
+  const key: string = searchKey(query, source, language, sort, offset);
+  if (!force) {
+    const cached: SearchCacheEntry | undefined = searchCache.get(key);
+    if (cached !== undefined && Date.now() - cached.at < SEARCH_TTL) {
+      return cached.items;
+    }
+  }
+  const pending: Promise<Repo[]> | undefined = searchInflight.get(key);
+  if (pending !== undefined) {
+    return await pending;
+  }
+
+  const task: Promise<Repo[]> = (async (): Promise<Repo[]> => {
+    let repos: Repo[] = [];
+    const q: string = query.trim();
+
+    if (source === 'harmony') {
+      const apps: Repo[] = await harmonyApps('all', force);
+      const needle: string = q.toLowerCase();
+      repos = apps.filter((r: Repo): boolean => {
+        const text: string = `${r.name ?? ''} ${r.description ?? ''} ${(r.topics ?? []).join(' ')}`.toLowerCase();
+        return needle.length === 0 || text.includes(needle) || relevanceScore(q, r) > 25;
+      }).slice(offset, offset + 20);
+    } else if (source === 'all' || source === 'github') {
+      // best-match 不传 sort，让 GitHub 使用官方相关性排序
+      const ghSort: string = sort === 'stars' ? 'stars'
+        : (sort === 'forks' ? 'forks' : (sort === 'recently-released' ? 'updated' : ''));
+      let url: string = `${GITHUB}search/repositories?q=${encodeURIComponent(q)}`;
+      if (language.length > 0) {
+        url += `+language:${encodeURIComponent(language)}`;
+      }
+      if (ghSort.length > 0) {
+        url += `&sort=${ghSort}&order=desc`;
+      }
+      url += `&per_page=20&page=${Math.floor(offset / 20) + 1}`;
+      repos = repoArray(await fetchJson(url));
+      if (repos.length === 0) {
+        const backendUrl: string = `${BACKEND}search?q=${encodeURIComponent(q)}&platform=${source}` +
+          `&language=${encodeURIComponent(language)}&sort=${sort}&offset=${offset}&limit=20`;
+        repos = repoArray(await fetchJson(backendUrl));
+      }
+    } else {
+      const backendUrl: string = `${BACKEND}search?q=${encodeURIComponent(q)}&platform=${source}` +
+        `&language=${encodeURIComponent(language)}&sort=${sort}&offset=${offset}&limit=20`;
+      repos = repoArray(await fetchJson(backendUrl));
+    }
+
+    if (repos.length === 0) {
+      repos = fallbackRepos('search').filter((r: Repo): boolean =>
+        (r.name ?? '').toLowerCase().includes(q.toLowerCase()) ||
+        (r.description ?? '').toLowerCase().includes(q.toLowerCase()));
+    }
+    repos = rankRepos(q, repos, sort);
+    searchCache.set(key, { at: Date.now(), items: repos });
+    return repos;
+  })();
+
+  searchInflight.set(key, task);
+  try {
+    return await task;
+  } finally {
+    searchInflight.delete(key);
+  }
 }
 
 /** 仓库详情 */
@@ -591,7 +693,16 @@ export async function user(login: string): Promise<User | null> {
 }
 
 export async function userRepos(login: string): Promise<Repo[]> {
-  const raw = await fetchJson(`${GITHUB}users/${login}/repos?per_page=50&sort=updated`);
+  const raw = await fetchJson(`${GITHUB}users/${login}/repos?per_page=100&sort=updated`);
+  return repoArray(raw);
+}
+
+/** 已登录用户的仓库（含私有仓库），需 Personal Access Token */
+export async function myRepos(): Promise<Repo[]> {
+  if (ApiConfig.token.length === 0) {
+    return [];
+  }
+  const raw = await fetchJson(`${GITHUB}user/repos?per_page=100&sort=updated&affiliation=owner`);
   return repoArray(raw);
 }
 

@@ -14,7 +14,7 @@
 
 ## 下载
 
-> **未签名安装包**：[GHStore-2.3.0-unsigned.hap](https://github.com/Lukasmo2013/GHStore-HarmonyOS/releases/download/v2.3.0/GHStore-2.3.0-unsigned.hap) （1.8 MB，versionCode 2030001）
+> **未签名安装包**：[GHStore-2.4.1-unsigned.hap](https://github.com/Lukasmo2013/GHStore-HarmonyOS/releases/download/v2.4.1/GHStore-2.4.1-unsigned.hap) （1.9 MB，versionCode 2040101）
 > HarmonyOS 要求签名后才能安装，本仓库不提供任何签名文件，请按「安装说明」自行签名。
 
 ---
@@ -29,6 +29,10 @@
 | --- | --- |
 | <img src="docs/screenshots/search-secondary.png" width="300"> | <img src="docs/screenshots/details.png" width="300"> |
 
+### 2.4.x 新增：个人仓库与搜索优化
+
+<img src="docs/screenshots/myrepos-search.png" width="620" alt="个人仓库与搜索优化">
+
 ---
 
 ## 功能
@@ -36,11 +40,11 @@
 - **发现 / 排行**：GitHub、Codeberg、Forgejo / Gitea 多源聚合，趋势、最新发布、最受欢迎三类榜单
 - **鸿蒙生态发现**：专为 HarmonyOS 生态准备的发现频道，一次抓取候选池后按类型切分应用 / 系统与内核 / 框架工具 / 教程文档，标签上显示真实条数，卡片徽标与分类一致
 - **最近发布**：按时间流浏览新版本，支持平台过滤、关键词筛选、已读隐藏
-- **搜索**：来源 / 语言 / 排序多条件过滤，支持直接粘贴 GitHub 仓库链接跳转
+- **搜索**：输入即搜（400ms 防抖）、90 秒结果缓存、相同请求并发去重；GitHub 直连优先，`best-match` 按名称 / 描述 / topic 相关性排序；来源 / 语言 / 排序过滤，支持直接粘贴 GitHub 仓库链接跳转
 - **仓库详情**：Release 与安装包资源选择、下载、收藏与星标、README 摘要、用户评价、开发者主页、Issues / PR / 安全公告入口
-- **应用库**：本地应用清单、版本检查与更新提示、下载队列管理
-- **我的**：登录状态、星标仓库、收藏、浏览历史、设置与关于
-- **下载镜像**：可切换直连 / 镜像源，下载任务可取消、可在浏览器中打开
+- **应用库**：本地应用清单、版本检查与更新提示、一键下载（优先 HAP，其次 APK）、下载队列管理
+- **我的**：登录状态、个人仓库（Token 可含私有，原创 / Fork 过滤与搜索）、星标仓库、收藏、浏览历史、设置与关于
+- **下载镜像**：流式下载大文件，支持直连 / 镜像源自动回退；下载任务可取消、可在浏览器中打开
 - **本地持久化**：收藏、星标、历史、设置全部保存在设备本地
 
 ## 设计
@@ -70,7 +74,7 @@
 hvigorw --no-daemon assembleHap
 
 # 或使用脚本：默认补丁号 +1，--set 指定版本
-./tools/build.sh --set 2.2.0
+./tools/build.sh --set 2.4.1
 ```
 
 产物路径：`entry/build/default/outputs/default/entry-default-unsigned.hap`
@@ -104,7 +108,7 @@ hvigorw --no-daemon assembleHap
 
 ## 版本
 
-当前版本 **2.3.0**，变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 **2.4.1**，变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 致谢
 

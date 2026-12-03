@@ -31,6 +31,7 @@ export struct ProfilePage {
   refresh(): void {
     const token = Store.get(Keys.TOKEN);
     this.loggedIn = token.length > 0;
+    this.user = AppStorage.get<User>('komi_user') ?? null;
     ApiConfigSync(token);
     this.favouriteCount = Store.getList(Keys.FAVOURITES).length;
     this.starredCount = Store.getList(Keys.STARRED).length;
@@ -88,6 +89,7 @@ export struct ProfilePage {
                     primary: !this.loggedIn, onTap: () => {
                       if (this.loggedIn) {
                         Store.set(Keys.TOKEN, '');
+                        Store.set('login_name', '');
                         ApiConfigSync('');
                         this.loggedIn = false;
                         this.user = null;
@@ -102,6 +104,8 @@ export struct ProfilePage {
 
             GlassCard({ paddingValue: 8 }) {
               Column() {
+                this.row('个人仓库', 'my_repos', this.loggedIn ? `${this.user?.public_repos ?? ''}` : '需登录')
+                Divider().color(Palette.DIVIDER)
                 this.row('星标仓库', 'collection', `${this.starredCount}`)
                 Divider().color(Palette.DIVIDER)
                 this.row('我的收藏', 'collection', `${this.favouriteCount}`)
@@ -135,7 +139,7 @@ export struct ProfilePage {
                   .fontSize(12).fontColor(Palette.TEXT_SUB)
                 Text('原项目版权归 Komi Store 贡献者所有，遵循 Apache-2.0 开源许可证。')
                   .fontSize(11).fontColor(Palette.TEXT_HINT)
-                Text('版本 2.3.0 (2030001) · API 26').fontSize(11).fontColor(Palette.TEXT_HINT)
+                Text('版本 2.4.1 (2040101) · API 26').fontSize(11).fontColor(Palette.TEXT_HINT)
                 Text('查看完整关于与开源许可 ›').fontSize(12).fontColor(Palette.PRIMARY)
                   .onClick(() => Nav.push('about'))
               }

@@ -17,6 +17,8 @@ export interface Repo {
   rank?: number;
   downloads?: number;
   kind?: string;          // 鸿蒙生态分类：app | system | tool | doc
+  fork?: boolean;         // 是否为 Fork 仓库
+  isPrivate?: boolean;    // 是否为私有仓库（需 Token）
 }
 
 export interface Asset {
