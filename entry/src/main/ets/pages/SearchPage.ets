@@ -1,9 +1,9 @@
 import { Repo } from '../model/Models';
 import { Glass, Palette, Space } from '../common/Theme';
-import { Nav } from '../common/Router';
+import { Nav, Route } from '../common/Router';
 import * as Api from '../service/Api';
 import { Store, Keys } from '../service/Store';
-import { GlassBackdrop, GlassCard, GlassButton, EmptyState } from '../components/GlassUI';
+import { GlassBackdrop, GlassCard, GlassButton, EmptyState, GlassTopBar, TabHeader } from '../components/GlassUI';
 import { PullRefresh } from '../components/PullRefresh';
 import { RepoCard } from '../components/RepoCard';
 
@@ -20,9 +20,19 @@ export struct SearchPage {
   @State history: string[] = [];
   @State searched: boolean = false;
   @StorageProp('safe_top_vp') safeTop: number = 38;
+  @StorageLink('nav_route') route: Route = new Route('tabs');
+
+  /** 从“发现”的搜索入口进来是二级页，需要全局返回键；作为底栏 Tab 时不需要 */
+  isSubPage(): boolean {
+    return this.route.name === 'tabs_search' || this.route.name === 'search';
+  }
 
   aboutToAppear(): void {
     this.history = Store.getList(Keys.HISTORY);
+    if (this.isSubPage() && this.route.param.length > 0) {
+      this.query = this.route.param;
+      this.doSearch();
+    }
   }
 
   async doSearch(): Promise<void> {
@@ -113,8 +123,11 @@ export struct SearchPage {
     Stack() {
       GlassBackdrop()
       Column() {
-        Text('搜索').fontSize(26).fontWeight(FontWeight.Bold).fontColor(Palette.TEXT)
-          .width('100%').padding({ left: Space.PAGE, top: this.safeTop + 4, bottom: 10 })
+        if (this.isSubPage()) {
+          GlassTopBar({ title: '搜索', subtitle: 'Search repositories' })
+        } else {
+          TabHeader({ title: '搜索', subtitle: 'Search repositories' })
+        }
 
         Row({ space: 8 }) {
           TextInput({ placeholder: '搜索仓库、应用或粘贴 GitHub 链接', text: this.query })

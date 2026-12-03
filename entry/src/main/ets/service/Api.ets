@@ -233,7 +233,7 @@ export async function explore(platform: string = 'all'): Promise<ExploreTopic[]>
 /** 只保留真正以鸿蒙为主体的仓库：名字命中，或 topic 表明是原生开发，避免“顺带支持鸿蒙”的项目混入 */
 function isHarmonyRepo(r: Repo): boolean {
   const words: string[] = ['harmony', 'openharmony', 'ohos', '鸿蒙', 'arkts', 'arkui', 'hongmeng', 'deveco'];
-  const nativeTopics: string[] = ['arkts', 'arkui', 'harmonyos-next', 'openharmony', 'ohos', 'hongmeng'];
+  const nativeTopics: string[] = ['arkts', 'arkui', 'harmonyos-next', 'hongmeng'];
   const topics: string[] = (r.topics ?? []).map((t: string): string => t.toLowerCase());
   const nameText = (r.name ?? '').toLowerCase();
   for (let i = 0; i < words.length; i++) {
@@ -241,15 +241,18 @@ function isHarmonyRepo(r: Repo): boolean {
       return true;
     }
   }
-  const topicText = topics.join(' ');
   for (let i = 0; i < nativeTopics.length; i++) {
     if (topics.indexOf(nativeTopics[i]) >= 0) {
       return true;
     }
   }
+  // 仓库主语言是 ArkTS，必然是鸿蒙原生工程
+  if ((r.language ?? '') === 'ArkTS') {
+    return true;
+  }
   // 只有 harmonyos 单一 topic 时，要求描述开头就指向鸿蒙（避免“顺带支持”的跨平台项目）
   const descHead = (r.description ?? '').toLowerCase().substring(0, 40);
-  if (topicText.includes('harmonyos')) {
+  if (topics.indexOf('harmonyos') >= 0) {
     for (let i = 0; i < words.length; i++) {
       if (descHead.includes(words[i])) {
         return true;
@@ -259,9 +262,28 @@ function isHarmonyRepo(r: Repo): boolean {
   return false;
 }
 
-function hasAnyWord(text: string, words: string[]): boolean {
+/**
+ * 词命中：纯英文词按词边界匹配，避免 ide / cli / rom / doc 这类短词误伤 video、client、docker；
+ * 中文词直接用子串匹配。
+ */
+function wordHit(text: string, words: string[]): boolean {
   for (let i = 0; i < words.length; i++) {
-    if (text.includes(words[i])) {
+    const w = words[i];
+    if (/^[\x00-\x7F]+$/.test(w)) {
+      const re = new RegExp(`(^|[^a-z0-9])${w}([^a-z0-9]|$)`);
+      if (re.test(text)) {
+        return true;
+      }
+    } else if (text.includes(w)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function topicHit(topics: string[], exact: string[]): boolean {
+  for (let i = 0; i < exact.length; i++) {
+    if (topics.indexOf(exact[i]) >= 0) {
       return true;
     }
   }
@@ -269,34 +291,43 @@ function hasAnyWord(text: string, words: string[]): boolean {
 }
 
 /**
- * 鸿蒙生态项目分类：
- * app     = 鸿蒙应用 / 游戏 / 移植版
- * system  = 系统、内核、驱动、运行时、发行版
- * tool    = 框架、SDK、IDE 插件、编译器、开发工具
- * doc     = 文档、教程、Awesome 列表、书籍
+ * 鸿蒙生态项目分类（只认强信号，宁可归到“应用”也不乱贴标签）：
+ * doc     = 教程、文档站、Awesome 列表、笔记与面试资料
+ * system  = 内核、运行时、驱动、固件、发行版
+ * tool    = SDK、IDE/插件、编译器、反编译、自动化与脚手架
+ * app     = 其余原生应用、游戏、移植版
  */
 export function harmonyKind(r: Repo): string {
-  const topics: string[] = r.topics ?? [];
-  const text = `${r.name ?? ''} ${r.description ?? ''} ${topics.join(' ')}`.toLowerCase();
-  const docWords: string[] = ['documentation', 'docs', 'tutorial', 'awesome', 'handbook', 'cookbook',
-    '教程', '指南', '手册', '文档', '学习笔记', '入门'];
-  if (hasAnyWord(text, docWords)) {
+  const topics: string[] = (r.topics ?? []).map((t: string): string => t.toLowerCase());
+  const name = (r.name ?? '').toLowerCase();
+  const desc = (r.description ?? '').toLowerCase();
+
+  const docName: string[] = ['awesome', 'tutorial', 'docs', 'doc', 'documentation', 'handbook', 'cookbook',
+    'guide', 'notes', 'wiki', 'book', '教程', '文档', '笔记', '指南', '手册', '资料', '面试', '知识点', '合集'];
+  const docDesc: string[] = ['教程', '指南', '手册', '学习笔记', '面试', '知识点', 'awesome', 'tutorial',
+    'curated list', '知识库', '从零开始', '源码解析'];
+  if (wordHit(name, docName) || topicHit(topics, ['documentation', 'docs', 'awesome', 'tutorial', 'learning']) ||
+    wordHit(desc, docDesc)) {
     return 'doc';
   }
-  // 系统级强信号：仓库名即 OpenHarmony 发行版、内核、ArkCompiler 等
-  const sysStrong: string[] = ['openharmony', 'kernel_liteos', 'liteos', 'arkcompiler'];
-  if (hasAnyWord((r.name ?? '').toLowerCase(), sysStrong)) {
+
+  const sysName: string[] = ['kernel', 'liteos', 'arkcompiler', 'arkruntime', 'ark_runtime', 'ai_engine',
+    'firmware', 'bootloader', 'distro', 'uboot'];
+  const sysDesc: string[] = ['操作系统', '内核源码', '系统内核', '系统级', '发行版', '固件', '子系统',
+    '启动引导', '刷机'];
+  if (wordHit(name, sysName) || topicHit(topics, ['kernel', 'liteos', 'rtos', 'operating-system', 'firmware',
+    'driver', 'bootloader']) || wordHit(desc, sysDesc)) {
     return 'system';
   }
-  const toolWords: string[] = ['sdk', 'deveco', 'devtool', 'toolchain', 'compiler', 'framework', 'plugin',
-    'library', '脚手架', '插件', '编译器', '组件库', '开发工具', '调试器', '命令行工具'];
-  if (hasAnyWord(text, toolWords)) {
+
+  const toolName: string[] = ['sdk', 'deveco', 'plugin', 'toolkit', 'toolchain', 'compiler', 'cli',
+    'framework', 'library', 'template', 'boilerplate', 'ui-kit', 'devtools', 'bindings', 'ndk', 'ffi',
+    'hdc', 'hap-installer', 'decompiler', 'ide'];
+  const toolDesc: string[] = ['sdk', '插件', '编译器', '组件库', '开发工具', '调试器', '命令行', '脚手架',
+    '工具链', '反编译', '逆向', '自动化', '测试框架', '开发框架', 'build tool'];
+  if (wordHit(name, toolName) || topicHit(topics, ['sdk', 'plugin', 'toolkit', 'compiler', 'devtools', 'ide',
+    'decompiler']) || wordHit(desc, toolDesc)) {
     return 'tool';
-  }
-  const systemWords: string[] = ['driver', 'firmware', 'bootloader',
-    '驱动', '固件', '发行版', '子系统', '操作系统', '刷机'];
-  if (hasAnyWord(text, systemWords)) {
-    return 'system';
   }
   return 'app';
 }
@@ -325,40 +356,58 @@ function harmonyFallback(): Repo[] {
   return data;
 }
 
-/** 鸿蒙生态发现：覆盖应用、系统、框架工具、文档教程，不再只限应用发布 */
+/**
+ * 鸿蒙生态发现：一次抓取「候选池」，再按分类切分。
+ * - 6 条检索式覆盖 topic / 官方组织 / 名称命中，单页 100 条，池子足够大，各分类都有内容
+ * - 分类只在池子内过滤，切标签不产生额外请求
+ * - 缓存 3 分钟；下拉刷新或点刷新会强制重抓，行为与其他标签一致
+ */
 interface HarmonyQuery {
   q: string;
-  sort: string;
 }
 
-/** 搜索结果缓存：GitHub 匿名搜索限 10 次/分钟，避免连续刷新触发 403 */
-let harmonyCache: Repo[] = [];
-let harmonyCacheAt: number = 0;
-const HARMONY_TTL: number = 4 * 60 * 1000;
+let harmonyPool: Repo[] = [];
+let harmonyPoolAt: number = 0;
+let harmonyLastAttempt: number = 0;
+const HARMONY_TTL: number = 3 * 60 * 1000;
+/** 6 条检索式一次跑完，15 秒内重复“强制刷新”直接复用缓存，避免触发匿名限流 */
+const HARMONY_FORCE_GAP: number = 15 * 1000;
 
 export function clearHarmonyCache(): void {
-  harmonyCache = [];
-  harmonyCacheAt = 0;
+  harmonyPool = [];
+  harmonyPoolAt = 0;
 }
 
-export async function harmonyApps(): Promise<Repo[]> {
-  const now = Date.now();
-  if (harmonyCache.length > 0 && now - harmonyCacheAt < HARMONY_TTL) {
-    return harmonyCache;
+/** 上次抓取成功的时间戳，0 表示还没有数据 */
+export function harmonyUpdatedAt(): number {
+  return harmonyPoolAt;
+}
+
+/** 某个分类在候选池里的数量，用于标签上显示真实条数 */
+export function harmonyCount(kind: string): number {
+  let count = 0;
+  for (let i = 0; i < harmonyPool.length; i++) {
+    if (kind === 'all' || (harmonyPool[i].kind ?? 'app') === kind) {
+      count++;
+    }
   }
+  return count;
+}
+
+async function refreshHarmonyPool(): Promise<void> {
   const queries: HarmonyQuery[] = [
-    { q: 'topic:harmonyos', sort: 'stars' },
-    { q: 'topic:openharmony', sort: 'stars' },
-    { q: 'topic:arkts', sort: 'stars' },
-    { q: 'HarmonyOS in:name', sort: 'stars' },
-    { q: '鸿蒙 in:name', sort: 'stars' },
-    { q: 'OpenHarmony in:name', sort: 'stars' }
+    { q: 'topic:harmonyos' },
+    { q: 'topic:openharmony' },
+    { q: 'org:openharmony' },
+    { q: 'HarmonyOS in:name' },
+    { q: 'OpenHarmony in:name' },
+    { q: 'topic:arkts' }
   ];
   const seen: string[] = [];
   const result: Repo[] = [];
   for (let i = 0; i < queries.length; i++) {
     const url = `${GITHUB}search/repositories?q=${encodeURIComponent(queries[i].q)}` +
-      `&sort=${queries[i].sort}&order=desc&per_page=40`;
+      `&sort=stars&order=desc&per_page=50`;
     const list = repoArray(await fetchJson(url));
     for (let j = 0; j < list.length; j++) {
       const item = list[j];
@@ -382,14 +431,29 @@ export async function harmonyApps(): Promise<Repo[]> {
       }
     }
   }
-  // 按热度排序，让系统、框架等重量级项目也能进入视野
   result.sort((a: Repo, b: Repo): number => (b.stars ?? 0) - (a.stars ?? 0));
-  const finalList = result.slice(0, 60);
+  harmonyPool = result.slice(0, 200);
   if (networkCount >= 10) {
-    harmonyCache = finalList;
-    harmonyCacheAt = now;
+    harmonyPoolAt = Date.now();
   }
-  return finalList;
+}
+
+export async function harmonyApps(kind: string = 'all', force: boolean = false): Promise<Repo[]> {
+  if (force && Date.now() - harmonyLastAttempt > HARMONY_FORCE_GAP) {
+    clearHarmonyCache();
+  }
+  if (harmonyPool.length === 0 || Date.now() - harmonyPoolAt >= HARMONY_TTL) {
+    harmonyLastAttempt = Date.now();
+    await refreshHarmonyPool();
+  }
+  const list: Repo[] = [];
+  for (let i = 0; i < harmonyPool.length; i++) {
+    const repo = harmonyPool[i];
+    if (kind === 'all' || (repo.kind ?? 'app') === kind) {
+      list.push(repo);
+    }
+  }
+  return list;
 }
 
 /** 排行榜 Trending / Releases / Popular / Harmony */

@@ -1,7 +1,7 @@
 {
   "modelVersion": "5.0.0",
   "name": "ghstore-harmony",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "GHStore · GitHub/Forgejo/HarmonyOS 开源应用商店鸿蒙原生版",
   "main": "",
   "author": "",

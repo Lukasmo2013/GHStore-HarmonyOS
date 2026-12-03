@@ -14,23 +14,27 @@
 
 ## 下载
 
-> **未签名安装包**：[GHStore-2.2.0-unsigned.hap](https://github.com/Lukasmo2013/GHStore-HarmonyOS/releases/download/v2.2.0/GHStore-2.2.0-unsigned.hap) （1.7 MB，versionCode 2020001）
+> **未签名安装包**：[GHStore-2.3.0-unsigned.hap](https://github.com/Lukasmo2013/GHStore-HarmonyOS/releases/download/v2.3.0/GHStore-2.3.0-unsigned.hap) （1.8 MB，versionCode 2030001）
 > HarmonyOS 要求签名后才能安装，本仓库不提供任何签名文件，请按「安装说明」自行签名。
 
 ---
 
 ## 截图
 
-| 鸿蒙生态发现 | 仓库详情 |
+| 鸿蒙 · 全部（分类带条数） | 鸿蒙 · 系统（只剩内核与运行时） |
 | --- | --- |
-| <img src="docs/screenshots/explore-harmony.png" width="300"> | <img src="docs/screenshots/details.png" width="300"> |
+| <img src="docs/screenshots/explore-harmony.png" width="300"> | <img src="docs/screenshots/harmony-system.png" width="300"> |
+
+| 搜索（二级页：左上角全局返回键） | 仓库详情 |
+| --- | --- |
+| <img src="docs/screenshots/search-secondary.png" width="300"> | <img src="docs/screenshots/details.png" width="300"> |
 
 ---
 
 ## 功能
 
 - **发现 / 排行**：GitHub、Codeberg、Forgejo / Gitea 多源聚合，趋势、最新发布、最受欢迎三类榜单
-- **鸿蒙生态发现**：专为 HarmonyOS 生态准备的发现频道，聚合 HarmonyOS / OpenHarmony 的应用、系统与内核、框架工具、教程文档，并支持按类型筛选
+- **鸿蒙生态发现**：专为 HarmonyOS 生态准备的发现频道，一次抓取候选池后按类型切分应用 / 系统与内核 / 框架工具 / 教程文档，标签上显示真实条数，卡片徽标与分类一致
 - **最近发布**：按时间流浏览新版本，支持平台过滤、关键词筛选、已读隐藏
 - **搜索**：来源 / 语言 / 排序多条件过滤，支持直接粘贴 GitHub 仓库链接跳转
 - **仓库详情**：Release 与安装包资源选择、下载、收藏与星标、README 摘要、用户评价、开发者主页、Issues / PR / 安全公告入口
@@ -44,6 +48,7 @@
 - 鸿蒙 7 液态玻璃：半透明磨砂表面 + 背景模糊 + 1px 高光描边 + 柔和投影 + 环境光晕
 - 悬浮胶囊底栏：圆角长条玻璃，选中项为淡蓝药丸，随切换柔和过渡
 - 全屏沉浸式布局：统一的状态栏安全区适配，顶部导航自动避让
+- 统一的页面头部：一级页大标题 + 图标动作，二级页 44×44 玻璃圆返回键，所有页面共用同一套组件
 - 手势：底部页面左右滑动切换；二级页面支持左边缘右滑返回；所有列表页支持下拉刷新
 
 ## 技术栈
@@ -99,7 +104,7 @@ hvigorw --no-daemon assembleHap
 
 ## 版本
 
-当前版本 **2.2.0**，变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 **2.3.0**，变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 致谢
 

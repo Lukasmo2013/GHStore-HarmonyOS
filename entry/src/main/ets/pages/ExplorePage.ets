@@ -4,7 +4,7 @@ import { Nav } from '../common/Router';
 import * as Api from '../service/Api';
 import { Store, Keys } from '../service/Store';
 import { AppContext } from '../common/AppContext';
-import { GlassBackdrop, GlassCard, GlassButton, Pill, EmptyState } from '../components/GlassUI';
+import { GlassBackdrop, GlassCard, GlassButton, Pill, EmptyState, TabHeader } from '../components/GlassUI';
 import { PullRefresh } from '../components/PullRefresh';
 import { RepoCard } from '../components/RepoCard';
 
@@ -14,6 +14,9 @@ export struct ExplorePage {
   @State bucket: string = 'trending';
   @State platform: string = 'all';
   @State harmonyKind: string = 'all';
+  /** 与分类 chips 顺序一致：全部 / 应用 / 系统 / 框架工具 / 教程文档 */
+  @State kindCounts: number[] = [0, 0, 0, 0, 0];
+  @State harmonyUpdated: string = '';
   @State repos: Repo[] = [];
   @State loading: boolean = true;
   @State actionRepo: Repo | null = null;
@@ -28,17 +31,42 @@ export struct ExplorePage {
     this.load();
   }
 
-  async load(append: boolean = false, silent: boolean = false): Promise<void> {
+  async load(append: boolean = false, silent: boolean = false, force: boolean = false): Promise<void> {
     if (append && this.bucket === 'harmony') {
       return;
     }
     this.loading = !append && !silent;
-    const data = await Api.charts(this.bucket, this.platform);
+    const data = this.bucket === 'harmony'
+      ? await Api.harmonyApps(this.harmonyKind, force)
+      : await Api.charts(this.bucket, this.platform);
+    if (this.bucket === 'harmony') {
+      this.kindCounts = [Api.harmonyCount('all'), Api.harmonyCount('app'), Api.harmonyCount('system'),
+        Api.harmonyCount('tool'), Api.harmonyCount('doc')];
+      this.harmonyUpdated = this.timeText(Api.harmonyUpdatedAt());
+    }
     const hidden = Store.getList(Keys.HIDDEN);
     const filtered = data.filter((r: Repo): boolean => hidden.indexOf(r.name ?? '') < 0);
     this.repos = append ? this.repos.concat(filtered) : filtered;
     this.loading = false;
     this.refreshing = false;
+  }
+
+  /** 抓取时间显示为 HH:mm，让用户看得出鸿蒙列表确实更新过 */
+  timeText(stamp: number): string {
+    if (stamp <= 0) {
+      return '';
+    }
+    const d = new Date(stamp);
+    const hh = d.getHours() < 10 ? `0${d.getHours()}` : `${d.getHours()}`;
+    const mm = d.getMinutes() < 10 ? `0${d.getMinutes()}` : `${d.getMinutes()}`;
+    return `${hh}:${mm}`;
+  }
+
+  kindCountLabel(index: number): string {
+    if (this.bucket !== 'harmony' || this.kindCounts[index] <= 0) {
+      return '';
+    }
+    return `${this.kindCounts[index]}`;
   }
 
   /** 鸿蒙页内分类：全部 / 应用 / 系统 / 框架工具 / 教程文档 */
@@ -53,11 +81,11 @@ export struct ExplorePage {
   harmonyKinds() {
     Scroll() {
       Row({ space: 8 }) {
-        this.kindChip('all', '全部')
-        this.kindChip('app', '应用')
-        this.kindChip('system', '系统')
-        this.kindChip('tool', '框架工具')
-        this.kindChip('doc', '教程文档')
+        this.kindChip('all', '全部', 0)
+        this.kindChip('app', '应用', 1)
+        this.kindChip('system', '系统', 2)
+        this.kindChip('tool', '框架工具', 3)
+        this.kindChip('doc', '教程文档', 4)
       }
       .padding({ left: Space.PAGE, right: Space.PAGE })
     }
@@ -68,16 +96,29 @@ export struct ExplorePage {
   }
 
   @Builder
-  kindChip(value: string, label: string) {
-    Text(label)
-      .fontSize(12)
-      .fontColor(this.harmonyKind === value ? Palette.PRIMARY : Palette.TEXT_SUB)
-      .backgroundColor(this.harmonyKind === value ? Palette.PRIMARY_SOFT : Glass.SURFACE)
-      .backgroundBlurStyle(BlurStyle.Thin)
-      .border({ width: 1, color: this.harmonyKind === value ? Palette.PRIMARY : Glass.STROKE })
-      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-      .borderRadius(14)
-      .onClick(() => { this.harmonyKind = value; })
+  kindChip(value: string, label: string, index: number) {
+    Row({ space: 4 }) {
+      Text(label)
+        .fontSize(12)
+        .fontColor(this.harmonyKind === value ? Palette.PRIMARY : Palette.TEXT_SUB)
+      if (this.kindCountLabel(index).length > 0) {
+        Text(this.kindCountLabel(index))
+          .fontSize(11)
+          .fontColor(this.harmonyKind === value ? Palette.PRIMARY : Palette.TEXT_HINT)
+      }
+    }
+    .backgroundColor(this.harmonyKind === value ? Palette.PRIMARY_SOFT : Glass.SURFACE)
+    .backgroundBlurStyle(BlurStyle.Thin)
+    .border({ width: 1, color: this.harmonyKind === value ? Palette.PRIMARY : Glass.STROKE })
+    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+    .borderRadius(14)
+    .onClick(() => {
+      if (this.harmonyKind === value) {
+        return;
+      }
+      this.harmonyKind = value;
+      this.load();
+    })
   }
 
   @Builder
@@ -168,29 +209,26 @@ export struct ExplorePage {
     Stack() {
       GlassBackdrop()
       Column({ space: 0 }) {
-        Row() {
-          Column({ space: 2 }) {
-            Text('发现').fontSize(26).fontWeight(FontWeight.Bold).fontColor(Palette.TEXT)
-            Text('Discover open-source apps').fontSize(11).fontColor(Palette.TEXT_SUB)
+        TabHeader({
+          title: '发现',
+          subtitle: 'Discover open-source apps',
+          rightIcon: '⌕',
+          onRight: () => { Nav.push('tabs_search'); },
+          rightIcon2: '↻',
+          onRight2: () => {
+            // 统一刷新语义：任何标签都重新拉一次，鸿蒙清除候选池缓存
+            if (this.bucket === 'harmony') {
+              this.load(false, false, true);
+            } else {
+              this.load();
+            }
           }
-          .layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Text('⌕').fontSize(22).fontColor(Palette.PRIMARY)
-            .padding(8).onClick(() => { Nav.replace('tabs_search'); })
-        }
-        .width('100%').padding({ left: Space.PAGE, right: Space.PAGE, top: this.safeTop + 4, bottom: 12 })
+        })
 
         Row({ space: 8 }) {
           this.platformChip('all', '全部来源')
           this.platformChip('github', 'GitHub')
           this.platformChip('codeberg', 'Codeberg')
-          Blank()
-          Text('↻').fontSize(18).fontColor(Palette.PRIMARY)
-            .padding(8).onClick(() => {
-              if (this.bucket === 'harmony') {
-                Api.clearHarmonyCache();
-              }
-              this.load();
-            })
         }
         .width('100%').padding({ left: Space.PAGE, right: Space.PAGE, bottom: 10 })
 
@@ -200,14 +238,20 @@ export struct ExplorePage {
           this.harmonyKinds()
         }
 
-        PullRefresh({ onRefresh: (): Promise<void> => this.load(false, true) }) {
+        PullRefresh({ onRefresh: (): Promise<void> => this.load(false, true, this.bucket === 'harmony') }) {
           Scroll() {
           Column({ space: 12 }) {
             if (this.bucket === 'harmony') {
               GlassCard({ paddingValue: 14 }) {
                 Column({ space: 6 }) {
-                  Text('鸿蒙生态发现').fontSize(14).fontWeight(FontWeight.Bold).fontColor(Palette.TEXT)
-                  Text('聚合 GitHub 上 HarmonyOS / OpenHarmony 的应用、系统与内核、框架工具、教程文档；点进详情可查看 Release 与资源。')
+                  Row() {
+                    Text('鸿蒙生态发现').fontSize(14).fontWeight(FontWeight.Bold).fontColor(Palette.TEXT)
+                    Blank()
+                    if (this.harmonyUpdated.length > 0) {
+                      Text(`更新于 ${this.harmonyUpdated}`).fontSize(10).fontColor(Palette.TEXT_HINT)
+                    }
+                  }.width('100%')
+                  Text('聚合 GitHub 上 HarmonyOS / OpenHarmony 的应用、系统与内核、框架工具、教程文档；切标签按类型过滤，下拉或点右上角刷新可重新抓取。')
                     .fontSize(11).fontColor(Palette.TEXT_SUB).lineHeight(17)
                 }
               }

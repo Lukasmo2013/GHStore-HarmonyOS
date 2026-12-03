@@ -1,9 +1,9 @@
 import { promptAction } from '@kit.ArkUI';
 import { Glass, Palette, Space } from '../common/Theme';
-import { Nav } from '../common/Router';
+import { Nav, Route } from '../common/Router';
 import * as Api from '../service/Api';
 import { Store, Keys } from '../service/Store';
-import { GlassBackdrop, GlassCard, GlassButton } from '../components/GlassUI';
+import { GlassBackdrop, GlassCard, GlassButton, GlassTopBar, TabHeader } from '../components/GlassUI';
 import { PullRefresh } from '../components/PullRefresh';
 import { User } from '../model/Models';
 
@@ -17,6 +17,12 @@ export struct ProfilePage {
   @State recentCount: number = 0;
   @State noticeCount: number = 0;
   @StorageProp('safe_top_vp') safeTop: number = 38;
+  @StorageLink('nav_route') route: Route = new Route('tabs');
+
+  /** 作为二级页被打开时（route=profile），使用与全局一致的返回键 */
+  isSubPage(): boolean {
+    return this.route.name === 'profile';
+  }
 
   aboutToAppear(): void {
     this.refresh();
@@ -50,8 +56,14 @@ export struct ProfilePage {
     Stack() {
       GlassBackdrop()
       Column() {
-        Text('我的').fontSize(26).fontWeight(FontWeight.Bold).fontColor(Palette.TEXT)
-          .width('100%').padding({ left: Space.PAGE, top: this.safeTop + 8, bottom: 12 })
+        if (this.isSubPage()) {
+          GlassTopBar({ title: '我的', subtitle: 'Account & Settings' })
+        } else {
+          TabHeader({
+            title: '我的', subtitle: 'Account & Settings',
+            rightIcon: '↻', onRight: () => this.refresh()
+          })
+        }
 
         PullRefresh({ onRefresh: (): Promise<void> => { this.refresh(); return Promise.resolve(); } }) {
           Scroll() {
@@ -123,7 +135,7 @@ export struct ProfilePage {
                   .fontSize(12).fontColor(Palette.TEXT_SUB)
                 Text('原项目版权归 Komi Store 贡献者所有，遵循 Apache-2.0 开源许可证。')
                   .fontSize(11).fontColor(Palette.TEXT_HINT)
-                Text('版本 2.2.0 (2020001) · API 26').fontSize(11).fontColor(Palette.TEXT_HINT)
+                Text('版本 2.3.0 (2030001) · API 26').fontSize(11).fontColor(Palette.TEXT_HINT)
                 Text('查看完整关于与开源许可 ›').fontSize(12).fontColor(Palette.PRIMARY)
                   .onClick(() => Nav.push('about'))
               }

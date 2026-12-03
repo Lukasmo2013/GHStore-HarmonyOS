@@ -97,35 +97,69 @@ export struct GlassButton {
   }
 }
 
+/** 全局返回键：44×44 液态玻璃圆，所有页面共用同一套视觉与点击面积 */
+@Component
+export struct GlassBackButton {
+  onTap: () => void = () => { Nav.back(); }
+
+  build() {
+    Stack() {
+      Image($r('sys.media.ohos_ic_public_arrow_left'))
+        .width(21).height(21)
+        .fillColor(Palette.TEXT)
+        .draggable(false)
+        .hitTestBehavior(HitTestMode.None)
+    }
+    .width(44).height(44)
+    .borderRadius(22)
+    .backgroundColor(Glass.SURFACE_STRONG)
+    .backgroundBlurStyle(Glass.BLUR)
+    .border({ width: 1, color: Glass.STROKE })
+    .shadow({ radius: 14, color: Glass.SHADOW, offsetY: 4 })
+    .onClick(() => this.onTap())
+  }
+}
+
+/** 全局图标动作键：与返回键同尺寸，左右对称 */
+@Component
+export struct GlassIconButton {
+  icon: string = ''
+  onTap: () => void = () => {}
+
+  build() {
+    Stack() {
+      Text(this.icon).fontSize(18).fontColor(Palette.PRIMARY)
+        .hitTestBehavior(HitTestMode.None)
+    }
+    .width(44).height(44)
+    .borderRadius(22)
+    .backgroundColor(Glass.SURFACE_STRONG)
+    .backgroundBlurStyle(Glass.BLUR)
+    .border({ width: 1, color: Glass.STROKE })
+    .shadow({ radius: 14, color: Glass.SHADOW, offsetY: 4 })
+    .onClick(() => this.onTap())
+  }
+}
+
 /**
- * 顶部导航：玻璃圆形返回键 + 标题 + 自定义图标动作
- * 自动避让状态栏（safe_top_vp），返回键 44×44 保证可点击面积。
+ * 二级页顶部导航：全局玻璃返回键 + 标题 + 图标动作
+ * 自动避让状态栏（safe_top_vp）。showBack=false 时留出等宽占位，保证标题不抖动。
  */
 @Component
 export struct GlassTopBar {
   title: string = ''
   subtitle: string = ''
   rightIcon: string = ''
+  showBack: boolean = true
   onRight: () => void = () => {}
+  onBack: () => void = () => { Nav.back(); }
   @StorageProp('safe_top_vp') safeTop: number = 38;
 
   build() {
     Row({ space: 12 }) {
-      // 返回：44×44 液态玻璃圆，视觉更大、点击更稳
-      Stack() {
-        Image($r('sys.media.ohos_ic_public_arrow_left'))
-          .width(21).height(21)
-          .fillColor(Palette.TEXT)
-          .draggable(false)
-          .hitTestBehavior(HitTestMode.None)
+      if (this.showBack) {
+        GlassBackButton({ onTap: () => this.onBack() })
       }
-      .width(44).height(44)
-      .borderRadius(22)
-      .backgroundColor(Glass.SURFACE_STRONG)
-      .backgroundBlurStyle(Glass.BLUR)
-      .border({ width: 1, color: Glass.STROKE })
-      .shadow({ radius: 14, color: Glass.SHADOW, offsetY: 4 })
-      .onClick(() => { Nav.back(); })
 
       Column({ space: 2 }) {
         Text(this.title)
@@ -140,21 +174,46 @@ export struct GlassTopBar {
       .alignItems(HorizontalAlign.Start)
 
       if (this.rightIcon.length > 0) {
-        Stack() {
-          Text(this.rightIcon).fontSize(18).fontColor(Palette.PRIMARY)
-            .hitTestBehavior(HitTestMode.None)
-        }
-        .width(44).height(44)
-        .borderRadius(22)
-        .backgroundColor(Glass.SURFACE_STRONG)
-        .backgroundBlurStyle(Glass.BLUR)
-        .border({ width: 1, color: Glass.STROKE })
-        .shadow({ radius: 14, color: Glass.SHADOW, offsetY: 4 })
-        .onClick(() => this.onRight())
+        GlassIconButton({ icon: this.rightIcon, onTap: () => this.onRight() })
       }
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: this.safeTop + 8, bottom: 12 })
+  }
+}
+
+/** 一级页（底栏 Tab）页头：大标题 + 副标题 + 可选图标动作，与二级页共用安全区规则 */
+@Component
+export struct TabHeader {
+  title: string = ''
+  subtitle: string = ''
+  rightIcon: string = ''
+  onRight: () => void = () => {}
+  rightIcon2: string = ''
+  onRight2: () => void = () => {}
+  @StorageProp('safe_top_vp') safeTop: number = 38;
+
+  build() {
+    Row({ space: 10 }) {
+      Column({ space: 2 }) {
+        Text(this.title).fontSize(26).fontWeight(FontWeight.Bold).fontColor(Palette.TEXT)
+        if (this.subtitle.length > 0) {
+          Text(this.subtitle).fontSize(11).fontColor(Palette.TEXT_SUB)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      if (this.rightIcon.length > 0) {
+        GlassIconButton({ icon: this.rightIcon, onTap: () => this.onRight() })
+      }
+      if (this.rightIcon2.length > 0) {
+        GlassIconButton({ icon: this.rightIcon2, onTap: () => this.onRight2() })
+      }
+    }
+    .width('100%')
+    .padding({ left: Space.PAGE, right: Space.PAGE, top: this.safeTop + 8, bottom: 12 })
   }
 }
 

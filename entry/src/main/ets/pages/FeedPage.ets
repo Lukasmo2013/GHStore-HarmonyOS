@@ -3,7 +3,7 @@ import { Glass, Palette, Space } from '../common/Theme';
 import { Nav } from '../common/Router';
 import * as Api from '../service/Api';
 import { Store, Keys } from '../service/Store';
-import { GlassBackdrop, GlassCard, GlassButton, EmptyState } from '../components/GlassUI';
+import { GlassBackdrop, GlassCard, GlassButton, EmptyState, TabHeader } from '../components/GlassUI';
 import { PullRefresh } from '../components/PullRefresh';
 import { RepoCard } from '../components/RepoCard';
 
@@ -47,14 +47,21 @@ export struct FeedPage {
     Stack() {
       GlassBackdrop()
       Column() {
-        Row() {
-          Column({ space: 2 }) {
-            Text('最近发布').fontSize(26).fontWeight(FontWeight.Bold).fontColor(Palette.TEXT)
-            Text('Recently Released').fontSize(11).fontColor(Palette.TEXT_SUB)
-          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Text('↻').fontSize(20).fontColor(Palette.PRIMARY).padding(8).onClick(() => this.load())
-        }
-        .width('100%').padding({ left: Space.PAGE, right: Space.PAGE, top: this.safeTop + 4, bottom: 12 })
+        TabHeader({
+          title: '最近发布',
+          subtitle: 'Recently Released',
+          rightIcon: '⌕',
+          onRight: () => {
+            if (this.query.length > 0) {
+              Store.rememberSearch(this.query);
+              Nav.push('tabs_search', this.query);
+            } else {
+              Nav.push('tabs_search');
+            }
+          },
+          rightIcon2: '↻',
+          onRight2: () => this.load()
+        })
 
         Row({ space: 10 }) {
           TextInput({ placeholder: '在当前列表中筛选…', text: this.query })
@@ -62,13 +69,6 @@ export struct FeedPage {
             .backgroundColor(Glass.SURFACE_STRONG).backgroundBlurStyle(BlurStyle.Thin)
             .border({ width: 1, color: Glass.STROKE }).borderRadius(19)
             .onChange((v: string) => { this.query = v; })
-          Text('⌕').fontSize(20).fontColor(Palette.PRIMARY).padding(6)
-            .onClick(() => {
-              if (this.query.length > 0) {
-                Store.rememberSearch(this.query);
-                Nav.push('search', this.query);
-              }
-            })
         }
         .width('100%').padding({ left: Space.PAGE, right: Space.PAGE, bottom: 10 })
 

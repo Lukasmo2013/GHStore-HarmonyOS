@@ -50,9 +50,9 @@ struct Index {
     return false;
   }
 
-  /** 底栏一级页面不参与右滑返回 */
+  /** 底栏一级页面不参与右滑返回；搜索页作为二级页打开时参与 */
   isTabRoute(): boolean {
-    return this.route.name === 'tabs' || this.route.name === 'tabs_search';
+    return this.route.name === 'tabs';
   }
 
   @Builder
@@ -88,11 +88,11 @@ struct Index {
 
       if (this.route.name === 'tabs') {
         this.tabContent()
-      } else if (this.route.name === 'tabs_search') {
-        Column() {
-          SearchPage()
-          BottomBar({ selected: $tab })
-        }.width('100%').height('100%')
+      } else if (this.route.name === 'tabs_search' || this.route.name === 'search') {
+        // 搜索作为二级页：全屏 + 全局返回键，不再挂底栏
+        SearchPage()
+      } else if (this.route.name === 'profile') {
+        ProfilePage()
       } else if (this.route.name === 'details') {
         DetailsPage()
       } else if (this.route.name === 'settings') {
