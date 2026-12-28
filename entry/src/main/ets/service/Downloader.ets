@@ -61,6 +61,8 @@ export class Mirrors {
   }
 }
 
+class DownloadCancelled extends Error {}
+
 /** 流式多镜像下载：避免大文件一次性进内存，失败自动切换下一个镜像 */
 export class Downloader {
   private static requests: Map<string, http.HttpRequest> = new Map<string, http.HttpRequest>();
@@ -147,6 +149,10 @@ export class Downloader {
         onProgress(100, 'done');
         return path;
       } catch (err) {
+        if (err instanceof DownloadCancelled) {
+          onProgress(0, 'paused');
+          throw err;
+        }
         lastError = Downloader.errorText(err as Object);
         console.warn(`download attempt ${i} failed: ${lastError}`);
         onProgress(0, 'downloading');
@@ -164,24 +170,62 @@ export class Downloader {
       throw new Error('应用上下文未初始化，请重新打开应用');
     }
     const dir: string = `${ctx.cacheDir}/downloads`;
-    try {
-      fileIo.mkdirSync(dir, true);
-    } catch (e) {
-      // 目录已存在
-    }
     const safeName: string = name.replace(/[^\w.\-]/g, '_').slice(0, 100);
     const path: string = `${dir}/${id}_${safeName}`;
 
     const request: http.HttpRequest = http.createHttp();
     Downloader.requests.set(id, request);
-    let fd: number = -1;
+    try {
+      try {
+        await fileIo.mkdir(dir, true);
+      } catch (e) {
+        // 目录已存在
+      }
+      const file: fileIo.File = await fileIo.open(path,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      try {
+        if (Downloader.requests.get(id) !== request) {
+          throw new Error('下载已取消');
+        }
+        await Downloader.receive(request, url, file.fd, id, onProgress);
+      } finally {
+        await fileIo.close(file);
+      }
+      if (Downloader.requests.get(id) !== request) {
+        throw new DownloadCancelled('下载已取消');
+      }
+      return path;
+    } catch (err) {
+      try {
+        await fileIo.unlink(path);
+      } catch (e) {
+        // 文件不存在
+      }
+      if (Downloader.requests.get(id) !== request) {
+        throw new DownloadCancelled('下载已取消');
+      }
+      throw new Error(Downloader.errorText(err as Object));
+    } finally {
+      if (Downloader.requests.get(id) === request) {
+        Downloader.requests.delete(id);
+        request.destroy();
+      }
+    }
+  }
+
+  private static async receive(request: http.HttpRequest, url: string, fd: number, id: string,
+    onProgress: (progress: number, status: string) => void): Promise<void> {
+    let accepting: boolean = true;
+    let writes: Promise<void> = Promise.resolve();
+    let queuedBytes: number = 0;
+    let queuedChunks: number = 0;
     let received: number = 0;
     let total: number = 0;
     let lastPercent: number = 0;
     let streamError: string = '';
 
     const report = (percent: number): void => {
-      if (percent <= lastPercent) {
+      if (!accepting || percent <= lastPercent || Downloader.requests.get(id) !== request) {
         return;
       }
       lastPercent = percent;
@@ -195,9 +239,6 @@ export class Downloader {
     });
 
     try {
-      fd = fileIo.openSync(path,
-        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC).fd;
-
       request.on('headersReceive', (header: Object): void => {
         const map = header as Record<string, Object>;
         const value: Object | undefined = map['content-length'] ?? map['Content-Length'];
@@ -210,14 +251,36 @@ export class Downloader {
       });
 
       request.on('dataReceive', (chunk: ArrayBuffer): void => {
-        if (chunk.byteLength === 0) {
+        const size: number = chunk.byteLength;
+        if (!accepting || size === 0 || streamError.length > 0) {
           return;
         }
-        try {
-          fileIo.writeSync(fd, chunk);
-          received += chunk.byteLength;
-        } catch (e) {
-          streamError = Downloader.errorText(e as Object);
+        // 按接收位置写入。网络快于磁盘时同步写入溢出块，避免大文件撑满内存。
+        const offset: number = received;
+        received += size;
+        if (queuedChunks >= 64 || queuedBytes + size > 1024 * 1024) {
+          try {
+            if (fileIo.writeSync(fd, chunk, { offset: offset }) !== size) {
+              streamError = '文件写入不完整';
+            }
+          } catch (e) {
+            streamError = Downloader.errorText(e as Object);
+          }
+        } else {
+          queuedBytes += size;
+          queuedChunks++;
+          writes = writes.then(async (): Promise<void> => {
+            try {
+              if (streamError.length === 0 && await fileIo.write(fd, chunk, { offset: offset }) !== size) {
+                streamError = '文件写入不完整';
+              }
+            } catch (e) {
+              streamError = Downloader.errorText(e as Object);
+            } finally {
+              queuedBytes -= size;
+              queuedChunks--;
+            }
+          });
         }
         const percent: number = total > 0
           ? Math.min(99, Math.floor(received * 100 / total))
@@ -254,32 +317,15 @@ export class Downloader {
         throw new Error(`HTTP ${code}`);
       }
       await ended;
-      if (streamError.length > 0) {
-        throw new Error(streamError);
-      }
-      if (received === 0) {
-        throw new Error('服务器未返回任何数据');
-      }
-      fileIo.closeSync(fd);
-      fd = -1;
-      return path;
-    } catch (err) {
-      if (fd >= 0) {
-        try {
-          fileIo.closeSync(fd);
-        } catch (e) {
-          // 已关闭
-        }
-      }
-      try {
-        fileIo.unlinkSync(path);
-      } catch (e) {
-        // 文件不存在
-      }
-      throw new Error(Downloader.errorText(err as Object));
     } finally {
-      Downloader.requests.delete(id);
-      request.destroy();
+      accepting = false;
+      await writes;
+    }
+    if (streamError.length > 0) {
+      throw new Error(streamError);
+    }
+    if (received === 0) {
+      throw new Error('服务器未返回任何数据');
     }
   }
 
